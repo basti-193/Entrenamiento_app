@@ -290,17 +290,34 @@ def texto_dia(titulo, tipo, lista, total, nota):
     return "\n".join(out)
 
 
+def bloque_dia(ej, f, tipo, nota, equipo, nmax, tope, dom, rng):
+    lista, total = armar_dia(ej, tipo, equipo, nmax, rng, tope, dom)
+    t = texto_dia(f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')} · {TITULOS[tipo]}", tipo, lista, total, nota)
+    if tipo != "pierna" and tope - total >= 3:
+        t += f"\nCancha: al terminar, corre en la cancha unos {tope - total} min (trote continuo o piques) hasta completar {tope} min."
+    return t
+
+
 def generar_plan(ej, fechas, hist, equipo, nmax, semilla, tope=40, dom=frozenset()):
     rng = random.Random(semilla)
     bloques = []
     for f, (tipo, dias) in asignar(fechas, hist).items():
-        lista, total = armar_dia(ej, tipo, equipo, nmax, rng, tope, dom)
         nota = f"· hace {dias} días que no lo trabajas" if dias < 99 else "· sin registros recientes de este día"
-        t = texto_dia(f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')} · {TITULOS[tipo]}", tipo, lista, total, nota)
-        if tipo != "pierna" and tope - total >= 3:
-            t += f"\nCancha: al terminar, corre en la cancha unos {tope - total} min (trote continuo o piques) hasta completar {tope} min."
-        bloques.append(t)
+        bloques.append(bloque_dia(ej, f, tipo, nota, equipo, nmax, tope, dom, rng))
     return "\n\n".join(bloques)
+
+
+def info_bloque(b, lunes):
+    """Saca la fecha y el tipo de día desde el encabezado del bloque guardado."""
+    cab = b.split("\n", 1)[0]
+    m = re.search(r"(\d{2})/(\d{2})", cab)
+    tipo = next((t for t, tit in TITULOS.items() if tit in cab), None)
+    if not m or not tipo:
+        return None, None
+    f = date(lunes.year, int(m.group(2)), int(m.group(1)))
+    if (f - lunes).days < -3:  # semana que cruza de diciembre a enero
+        f = f.replace(year=lunes.year + 1)
+    return f, tipo
 
 
 # ---------- adicional ----------
@@ -425,7 +442,17 @@ def tab_planificar(ejercicios, cli):
     st.subheader(f"Semana del {lunes.strftime('%d/%m')}")
     if guardado and not st.session_state.get("rehacer"):
         st.caption("Plan guardado de esta semana")
-        st.code(guardado["texto"], language=None)
+        bloques = guardado["texto"].split("\n\n")
+        for i, b in enumerate(bloques):
+            st.code(b, language=None)
+            f, tipo = info_bloque(b, lunes)
+            if tipo and st.button("Cambiar solo este día", key=f"cambiar_{i}"):
+                bloques[i] = bloque_dia(ejercicios, f, tipo, "· rutina cambiada", equipo, nmax, tope, dom, random.Random())
+                try:
+                    cli.table("planes").upsert({"semana_inicio": str(lunes), "texto": "\n\n".join(bloques)}).execute()
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"No se pudo guardar el cambio: {e}")
         if st.button("Rehacer plan"):
             st.session_state["rehacer"] = True
             st.session_state["variante"] = st.session_state.get("variante", 0) + 1
