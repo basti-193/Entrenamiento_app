@@ -457,8 +457,8 @@ def tab_planificar(ejercicios, cli):
         tope = st.select_slider("Duración por sesión (min)", options=[20, 30, 40], value=40, key="tope")
         equipo = st.multiselect("Equipo disponible esta semana", EQUIPO, default=[e for e in EQUIPO if e not in ("ancla", "agarre_neutro", "rack", "barra_olimpica")], help="Marca \"ancla\" si tienes dónde enganchar los pies (Nordic curl) y \"agarre_neutro\" si la barra tiene agarres paralelos; \"rack\" si tienes soporte para sentadillas con barra; \"barra_olimpica\" cuando tengas discos")
         nmax = st.slider("Dificultad máxima de ejercicios", 1, 6, 2, help="Empieza en 2 y súbela cuando domines los ejercicios")
-        desc_max = st.select_slider("Descanso máximo entre series (s)", options=[45, 60, 90, 120], value=60, key="desc_max", help="Con menos descanso caben más ejercicios en el mismo tiempo")
-        desc_pesado = st.select_slider("Descanso en el ejercicio pesado (s)", options=[60, 90, 120], value=60, key="desc_pesado", help="Para fuerza máxima la evidencia favorece descansos más largos")
+        desc_max = st.select_slider("Descanso máximo entre series (s)", options=[45, 60, 90], value=60, key="desc_max", help="Con menos descanso caben más ejercicios en el mismo tiempo")
+        desc_pesado = st.select_slider("Descanso en el ejercicio pesado (s)", options=[60, 90], value=60, key="desc_pesado", help="Para fuerza máxima la evidencia favorece descansos más largos")
     ej_ef = [dict(e, seg_descanso=desc_pesado if (e["es_fijo"] or FAM_DE.get(e["nombre"]) in FUERZA) else min(e["seg_descanso"], desc_max)) for e in ejercicios]
 
     st.subheader(f"Semana del {lunes.strftime('%d/%m')}")
