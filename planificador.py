@@ -5,13 +5,13 @@ from datetime import date, timedelta
 import streamlit as st
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-EQUIPO = ["barra", "paralelas", "trx", "mancuernas", "kettlebell", "maquina", "bandas", "cajon", "rueda", "cancha", "ancla", "agarre_neutro", "barra_olimpica", "rack", "lastre"]
+EQUIPO = ["barra", "paralelas", "trx", "mancuernas", "kettlebell", "maquina", "bandas", "cajon", "rueda", "cancha", "ancla", "agarre_neutro", "barra_olimpica", "rack", "lastre", "discos", "banco"]
 ORDEN = ["tiron", "empuje", "pierna"]  # en empate gana el primero: tracción es la prioridad
 TIPO_MAP = {"tiron": "tiron", "habilidades_empuje": "empuje", "piernas_velocidad": "pierna"}
-CASA = {"mancuernas", "bandas", "cajon", "cancha", "trx", "rueda", "maquina", "kettlebell", "ancla", "barra_olimpica", "rack", "lastre"}
+CASA = {"mancuernas", "bandas", "cajon", "cancha", "trx", "rueda", "maquina", "kettlebell", "ancla", "barra_olimpica", "rack", "lastre", "discos", "banco"}
 PLAZA = {"barra", "paralelas", "bandas", "agarre_neutro", "lastre"}
 EQ_TIPO = {"pierna": CASA, "empuje": PLAZA, "tiron": PLAZA}  # pierna en casa; empuje y tirón en la plaza
-GYM = {"maquina", "mancuernas", "bandas", "rueda", "cajon"}
+GYM = {"maquina", "mancuernas", "bandas", "rueda", "cajon", "barra_olimpica", "banco", "rack", "discos"}
 ZONAS = {"Tren superior": {"empuje", "tiron", "hombro", "habilidad"}, "Piernas": {"piernas", "velocidad"}, "Core": {"core"}}
 INF = ("sentadilla profunda", "tobillo", "estocada", "isquio", "apertura", "hip cars", "ankle cars", "90/90", "cossack hold", "tibial", "pancake")
 SUP = ("escapular", "rotacion", "bear", "shoulder cars", "muneca")
@@ -33,12 +33,12 @@ INICIO = {"dominada": "Dominada estricta", "fondo": "Fondo en paralelas", "flexi
           "sentadilla": "Sentadilla frontal con barra", "cadera": "Peso muerto rumano con barra"}
 FUERZA = {"dominada", "fondo", "unilateral", "sentadilla", "cadera"}  # se tratan como ejercicio pesado: solo, 4 series, 90-120 s
 FAM_DE = {n: f for f, ns in CADENAS.items() for n in ns}
-PIERNA_B = [("piernas", None, 2, ("salto",)), ("velocidad", None, 1, ("en el lugar",)), ("@cadera",), ("@bisagra",),
+PIERNA_B = [("piernas", None, 2, ("salto", "tiron alto")), ("velocidad", None, 1, ("en el lugar",)), ("@cadera",), ("@bisagra",),
             ("piernas", None, 1, ("extension",)), ("core", None, 1, None),
             ("piernas", False, 1, QUAD), ("core", None, 1, None), ("movilidad", None, 1, INF)]  # variante B (dominante de cadera)
 PLANTILLAS = {
     # pierna de atleta, variante A (dominante de rodilla): pliometría, velocidad estática, sentadilla, unilateral, extensión y cadena posterior
-    "pierna": [("piernas", None, 2, ("salto",)), ("velocidad", None, 1, ("en el lugar",)), ("@sentadilla",), ("@unilateral",),
+    "pierna": [("piernas", None, 2, ("salto", "tiron alto")), ("velocidad", None, 1, ("en el lugar",)), ("@sentadilla",), ("@unilateral",),
                ("piernas", None, 1, ("extension",)), ("core", None, 1, None),
                ("@bisagra",), ("core", None, 1, None), ("movilidad", None, 1, INF)],
     "empuje": [("@fondo",), ("tiron", True, 1, ("dominada estricta",)),
@@ -75,7 +75,7 @@ def series_de(e):
         return 4
     if c == "habilidad":
         return 6
-    if c == "movilidad":
+    if c in ("movilidad", "recuperacion"):
         return 2
     return 4 if e["es_fijo"] else 3
 
@@ -353,6 +353,40 @@ def pick(base, cats, n, rng, usados, solo_reps=False):
     return sel
 
 
+ZONA_KW = {"tiron": ("dorsal", "antebrazo", "biceps", "colgado", "hombro"),
+           "empuje": ("pecho", "triceps", "hombro", "muneca", "antebrazo"),
+           "pierna": ("estocada", "paloma", "isquios", "cuadriceps", "gemelos", "aductores", "figura 4", "mariposa")}
+ZONA_NOM = {"tiron": "espalda y brazos", "empuje": "pecho y hombros", "pierna": "piernas y cadera"}
+
+
+def recuperacion(ej, mins, hist, hoy, equipo):
+    """Yoga y estiramientos para soltar: respiración, flujo de columna, foco en lo último que entrenaste y relajación final."""
+    rng = random.Random()
+    base = [e for e in ej if e["categoria"] == "recuperacion" and set(e["equipo"]) <= set(equipo)]
+    if not base:
+        return "No hay ejercicios de recuperación en el catálogo."
+
+    def por(claves):
+        c = [e for e in base if any(k in e["nombre"].lower() for k in claves)]
+        rng.shuffle(c)
+        return c
+
+    ult = ultimos(hist)
+    zona = min(ult, key=lambda t: hoy - ult[t]) if ult else None
+    n = max(3, min(12, (mins - 4) // 2))  # cada estiramiento bilateral ronda los 1,7 min
+    foco = por(ZONA_KW[zona]) if zona else []
+    gen = por(("perro boca abajo", "torsion", "cobra", "mariposa", "figura 4", "paloma", "estocada"))
+    cuerpo = foco[:max(n - 2, 1)]
+    cuerpo += [e for e in gen if e not in cuerpo][:n - len(cuerpo)]
+    inicio = por(("respiracion",))[:1] + por(("gato-vaca",))[:1] + por(("nino",))[:1]
+    cierre = por(("piernas en la pared", "savasana"))[:1]
+    lista = inicio + cuerpo + cierre
+    out = [f"ADICIONAL RECUPERACIÓN · {mins} min · foco: {ZONA_NOM[zona] if zona else 'cuerpo completo'}",
+           "Respira lento y estira hasta una tensión moderada, sin dolor. Si el ejercicio dice \"por lado\", haz el tiempo en cada lado."]
+    out += [f"{i}) {e['nombre']}: {presc(e, series_de(e)) if e['tipo_medida'] == 'reps' else rango(e)}\n   {e['notas_tecnicas']}" for i, e in enumerate(lista, 1)]
+    return "\n".join(out)
+
+
 def recomendar(ej, mins, energia, dolor, zonas, hist, equipo, hoy, modo="auto"):
     rng, usados = random.Random(), set()
     excl = set().union(*[ZONAS[z] for z in zonas]) if zonas else set()
@@ -367,9 +401,7 @@ def recomendar(ej, mins, energia, dolor, zonas, hist, equipo, hoy, modo="auto"):
         cuerpo += [linea(i, e, 4) for i, e in enumerate(lista, 1)]
         return "ADICIONAL PARADA DE MANOS · ≈ 15 min (en casa, junto a una pared)\n" + "\n".join(cuerpo)
     if carga_alta(hist, hoy, energia, dolor):
-        lista = pick(base, ["movilidad"], 3, rng, usados) + pick(base, ["core"], 1, rng, usados)
-        titulo = "ADICIONAL SUAVE · 15 min (tu carga está alta: hoy toca soltar, no sumar)"
-        cuerpo = [linea(i, e, 2) for i, e in enumerate(lista, 1)]
+        return recuperacion(ej, 15, hist, hoy, equipo)
     elif mins <= 25:
         lista = pick(base, ["piernas"], 1, rng, usados, True) + pick(base, ["empuje", "tiron"], 1, rng, usados, True) + pick(base, ["core"], 1, rng, usados, True)
         dur = 15 if mins < 20 else 20
@@ -391,7 +423,13 @@ def recomendar(ej, mins, energia, dolor, zonas, hist, equipo, hoy, modo="auto"):
         focos = {"tiron": (["tiron"], ["hombro"], "espalda y bíceps"), "empuje": (["empuje"], ["hombro"], "pecho y tríceps"), "pierna": (["piernas"], ["core"], "pierna")}
         main, sec, nombre = focos[tipo]
         gbase = [e for e in base if e["equipo"] and set(e["equipo"]) <= GYM]
-        lista = pick(gbase, main, 2, rng, usados) + pick(gbase, sec, 1, rng, usados)
+        pref = [e for e in gbase if "barra_olimpica" in e["equipo"]]  # con barra disponible, se prefieren los levantamientos con barra
+
+        def elegir_gym(cats, k):
+            sel = pick(pref, cats, k, rng, usados)
+            return sel + pick(gbase, cats, k - len(sel), rng, usados)
+
+        lista = elegir_gym(main, 2) + elegir_gym(sec, 1)
         s = 4 if mins >= 40 else 3
         titulo = f"ADICIONAL GIMNASIO · {mins} min · foco: {nombre} (es lo que más tiempo lleva sin trabajarse)"
         cuerpo = [linea(i, e, s) for i, e in enumerate(lista, 1)]
@@ -437,6 +475,47 @@ def flow(ej, equipo):
     return "\n".join(out)
 
 
+def barra_potencia(ej, equipo, nmax=2):
+    if "barra_olimpica" not in equipo:
+        return 'Marca "barra_olimpica" en "Duración, equipo y dificultad" para usar este adicional.'
+    rng = random.Random()
+    base = [e for e in ej if "barra_olimpica" in e["equipo"] and set(e["equipo"]) <= set(equipo) and e["nivel"] <= max(3, nmax)]
+
+    def en(claves, n=1):
+        c = [e for e in base if any(k in e["nombre"].lower() for k in claves)]
+        rng.shuffle(c)
+        return c[:n]
+
+    pot = en(("jump shrug", "high pull", "push press", "power clean", "push jerk", "jerk con split", "power snatch"))
+    rot = en(("rotacion con barra", "golpe con barra", "press en landmine"), 2)
+    tra = en(("peso muerto rumano a una pierna", "zancada con rotacion", "remo en landmine"))
+    if not (pot or rot or tra):
+        return "No encontré ejercicios con barra compatibles con tu equipo."
+    out = ["ADICIONAL POTENCIA CON BARRA · ≈ 30 min (en casa)",
+           "Calentamiento (5 min): movilidad de cadera y hombros, 2 series suaves de cada ejercicio con la barra sola",
+           "Sin discos la barra sirve para técnica y velocidad: muévela lo más rápido que puedas y nunca hasta el fallo."]
+    n = 1
+    for e in pot:
+        out.append(linea(n, e, 4))
+        n += 1
+    if len(rot) == 2:
+        a, b = rot
+        out.append(f"{n}) Biserie x3: {a['nombre']} ({rango(a)}) + {b['nombre']} ({rango(b)}) · descanso 60 s")
+        out.append(f"   Técnica: {a['notas_tecnicas']} / {b['notas_tecnicas']}")
+        n += 1
+    else:
+        for e in rot:
+            out.append(linea(n, e, 3))
+            n += 1
+    for e in tra:
+        out.append(linea(n, e, 3))
+        n += 1
+    if "bandas" in equipo:
+        out.append(f"{n}) Pallof press con banda: 3 x 12 por lado · antirrotación, descanso 45 s")
+    out.append("Cierre (3 min): movilidad de cadera y columna torácica")
+    return "\n".join(out)
+
+
 # ---------- pantalla ----------
 def cargar_plan(cli, lunes):
     try:
@@ -455,10 +534,10 @@ def tab_planificar(ejercicios, cli):
 
     with st.expander("Duración, equipo y dificultad"):
         tope = st.select_slider("Duración por sesión (min)", options=[20, 30, 40], value=40, key="tope")
-        equipo = st.multiselect("Equipo disponible esta semana", EQUIPO, default=[e for e in EQUIPO if e not in ("ancla", "agarre_neutro", "rack", "barra_olimpica")], help="Marca \"ancla\" si tienes dónde enganchar los pies (Nordic curl) y \"agarre_neutro\" si la barra tiene agarres paralelos; \"rack\" si tienes soporte para sentadillas con barra; \"barra_olimpica\" cuando tengas discos")
+        equipo = st.multiselect("Equipo disponible esta semana", EQUIPO, default=[e for e in EQUIPO if e not in ("ancla", "agarre_neutro", "rack", "discos", "banco")], help="Marca \"ancla\" si tienes dónde enganchar los pies (Nordic curl) y \"agarre_neutro\" si la barra tiene agarres paralelos; \"rack\" si tienes soporte para sentadillas con barra; \"discos\" cuando los compres; \"banco\" si tienes un banco")
         nmax = st.slider("Dificultad máxima de ejercicios", 1, 6, 2, help="Empieza en 2 y súbela cuando domines los ejercicios")
-        desc_max = st.select_slider("Descanso máximo entre series (s)", options=[45, 60, 90], value=60, key="desc_max", help="Con menos descanso caben más ejercicios en el mismo tiempo")
-        desc_pesado = st.select_slider("Descanso en el ejercicio pesado (s)", options=[60, 90], value=60, key="desc_pesado", help="Para fuerza máxima la evidencia favorece descansos más largos")
+        desc_max = st.select_slider("Descanso máximo entre series (s)", options=[45, 60, 90, 120], value=60, key="desc_max", help="Con menos descanso caben más ejercicios en el mismo tiempo")
+        desc_pesado = st.select_slider("Descanso en el ejercicio pesado (s)", options=[60, 90, 120], value=60, key="desc_pesado", help="Para fuerza máxima la evidencia favorece descansos más largos")
     ej_ef = [dict(e, seg_descanso=desc_pesado if (e["es_fijo"] or FAM_DE.get(e["nombre"]) in FUERZA) else min(e["seg_descanso"], desc_max)) for e in ejercicios]
 
     st.subheader(f"Semana del {lunes.strftime('%d/%m')}")
@@ -525,7 +604,7 @@ def tab_planificar(ejercicios, cli):
     energia = c2.slider("Energía hoy", 1, 5, 3, key="adic_energia")
     dolor = c3.slider("Dolor muscular", 1, 5, 2, key="adic_dolor")
     zonas = st.multiselect("Zona con molestia (opcional)", list(ZONAS), key="adic_zonas")
-    modo = st.radio("Tipo", ["Recomendado", "Parada de manos (casa)", "Velocidad 100 m (cancha)", "Movimiento / flow (casa)"], horizontal=True, key="adic_modo")
+    modo = st.radio("Tipo", ["Recomendado", "Parada de manos (casa)", "Velocidad 100 m (cancha)", "Movimiento / flow (casa)", "Potencia con barra (casa)", "Recuperación / flexibilidad (casa)"], horizontal=True, key="adic_modo")
     semana = 1
     if modo.startswith("Velocidad"):
         semana = st.selectbox("Semana del ciclo", [1, 2, 3, 4], index=semana_ciclo(cli) - 1, key="vel_sem", help="Se calcula según tus sesiones registradas como velocidad_100m; puedes cambiarla")
@@ -534,6 +613,10 @@ def tab_planificar(ejercicios, cli):
             st.session_state["adicional"] = velocidad_100(semana)
         elif modo.startswith("Movimiento"):
             st.session_state["adicional"] = flow(ej_ef, equipo)
+        elif modo.startswith("Potencia"):
+            st.session_state["adicional"] = barra_potencia(ej_ef, equipo, nmax)
+        elif modo.startswith("Recuperación"):
+            st.session_state["adicional"] = recuperacion(ej_ef, mins, hist, hoy, equipo)
         else:
             st.session_state["adicional"] = recomendar(ej_ef, mins, energia, dolor, zonas, hist, equipo, hoy, "pino" if modo.startswith("Parada") else "auto")
     if st.session_state.get("adicional"):
