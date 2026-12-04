@@ -331,6 +331,8 @@ def bloque_dia(ej, f, tipo, nota, equipo, nmax, tope, dom, rng, lugar=None):
     t = texto_dia(titulo, tipo, lista, total, nota, lug)
     if lug == "plaza" and tipo != "pierna" and tope - total >= 3:
         t += f"\nCancha: al terminar, corre en la cancha unos {tope - total} min (trote continuo o piques) hasta completar {tope} min."
+    if len(lista) < 4:
+        t += "\nAviso: hay pocos ejercicios compatibles con el equipo de este día. Marca más implementos o cambia el lugar."
     return t
 
 
@@ -494,7 +496,7 @@ def flow(ej, equipo):
 
 def barra_potencia(ej, equipo, nmax=2):
     if "barra_olimpica" not in equipo:
-        return 'Marca "barra_olimpica" en "Duración, equipo y dificultad" para usar este adicional.'
+        return 'Marca "barra_olimpica" en "Equipo que tengo" (dentro de los ajustes) para usar este adicional.'
     rng = random.Random()
     base = [e for e in ej if "barra_olimpica" in e["equipo"] and set(e["equipo"]) <= set(equipo) and e["nivel"] <= max(3, nmax)]
 
@@ -578,6 +580,70 @@ def seg_efectivo(e, desc_max, desc_pesado):
     return min(e["seg_descanso"], desc_max)
 
 
+AJUSTES_DEF = {"tope": 40, "desc_max": 60, "desc_pesado": 60, "nmax_sl": 2, "excl_ms": [],
+               "equipo_ms": [e for e in EQUIPO if e not in ("ancla", "agarre_neutro", "rack", "discos", "banco")]}
+
+
+def limpiar(ej):
+    """Evita errores por datos incompletos en el catálogo."""
+    out = []
+    for e in ej:
+        e = dict(e)
+        e["notas_tecnicas"] = e.get("notas_tecnicas") or ""
+        e["equipo"] = e.get("equipo") or []
+        for k, v in (("seg_trabajo", 40), ("seg_descanso", 60), ("nivel", 1)):
+            if e.get(k) is None:
+                e[k] = v
+        out.append(e)
+    return out
+
+
+def cargar_ajustes(cli):
+    try:
+        r = cli.table("ajustes").select("datos").eq("id", "principal").execute().data
+        return r[0]["datos"] if r else {}
+    except Exception:
+        return {}
+
+
+def guardar_ajustes(cli, datos):
+    try:
+        cli.table("ajustes").upsert({"id": "principal", "datos": datos}).execute()
+        return True
+    except Exception as e:
+        st.error(f"No se pudieron guardar los ajustes: {e}")
+        return False
+
+
+def nombres_en_bloque(b, ej):
+    """Ejercicios que aparecen en el texto de un día, para poder quitarlos."""
+    cat = {e["nombre"] for e in ej}
+    hallados = []
+    for l in b.split("\n"):
+        m = re.match(r"^\d+\) (.*)", l)
+        if m:
+            resto = m.group(1)
+            if resto.startswith("Biserie"):
+                cuerpo = resto.split(": ", 1)[1].split(" · ")[0]
+                hallados += [p.rsplit(" (", 1)[0] for p in cuerpo.split(" + ")]
+            else:
+                hallados.append(resto.split(": ", 1)[0])
+        elif l.startswith("   - "):
+            hallados.append(l[5:].split(": ", 1)[0])
+    return [n for n in dict.fromkeys(hallados) if n in cat]
+
+
+def bloque_propio(ej, f, nombres):
+    por = {e["nombre"]: e for e in ej}
+    lista = [por[n] for n in nombres if n in por]
+    return texto_dia(f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')} · MI RUTINA", "gym", lista, round(tiempo(lista)), "· armada por mí")
+
+
+def clave_dia(b):
+    m = re.search(r"(\d{2})/(\d{2})", b.split("\n", 1)[0])
+    return (int(m.group(2)), int(m.group(1))) if m else (99, 99)
+
+
 def cargar_plan(cli, lunes):
     try:
         r = cli.table("planes").select("texto,dias").eq("semana_inicio", str(lunes)).execute().data
@@ -587,19 +653,39 @@ def cargar_plan(cli, lunes):
 
 
 def tab_planificar(ejercicios, cli):
+    ejercicios = limpiar(ejercicios)
     hoy = date.today()
     lunes = hoy - timedelta(days=hoy.weekday())
+    if st.radio("Semana", ["Esta semana", "Próxima semana"], horizontal=True, key="semana_sel") == "Próxima semana":
+        lunes += timedelta(days=7)
     hist = cargar_hist(cli, hoy)
     guardado = cargar_plan(cli, lunes)
     dom = dominados(cargar_logs(cli, hoy), ejercicios)
 
-    with st.expander("Duración, equipo y dificultad"):
-        tope = st.select_slider("Duración por sesión (min)", options=[20, 30, 40], value=40, key="tope")
-        equipo = st.multiselect("Equipo disponible esta semana", EQUIPO, default=[e for e in EQUIPO if e not in ("ancla", "agarre_neutro", "rack", "discos", "banco")], help="Marca \"ancla\" si tienes dónde enganchar los pies (Nordic curl) y \"agarre_neutro\" si la barra tiene agarres paralelos; \"rack\" si tienes soporte para sentadillas con barra; \"discos\" cuando los compres; \"banco\" si tienes un banco")
-        nmax = st.slider("Dificultad máxima de ejercicios", 1, 6, 2, help="Empieza en 2 y súbela cuando domines los ejercicios")
-        desc_max = st.select_slider("Descanso máximo entre series (s)", options=[45, 60, 90, 120], value=60, key="desc_max", help="Con menos descanso caben más ejercicios en el mismo tiempo")
-        desc_pesado = st.select_slider("Descanso en el ejercicio pesado (s)", options=[60, 90, 120], value=60, key="desc_pesado", help="Para fuerza máxima la evidencia favorece descansos más largos")
-    ej_ef = [dict(e, seg_descanso=seg_efectivo(e, desc_max, desc_pesado)) for e in ejercicios]
+    if not st.session_state.get("ajustes_ok"):  # los ajustes guardados se cargan una vez por sesión
+        guard = cargar_ajustes(cli)
+        for k, v in AJUSTES_DEF.items():
+            st.session_state[k] = guard.get(k, v)
+        st.session_state["equipo_ms"] = [x for x in st.session_state["equipo_ms"] if x in EQUIPO]
+        for k, opciones in (("tope", [20, 30, 40]), ("desc_max", [45, 60, 90, 120]), ("desc_pesado", [60, 90, 120])):
+            if st.session_state[k] not in opciones:
+                st.session_state[k] = AJUSTES_DEF[k]
+        if not isinstance(st.session_state["nmax_sl"], int) or not 1 <= st.session_state["nmax_sl"] <= 6:
+            st.session_state["nmax_sl"] = 2
+        st.session_state["ajustes_ok"] = True
+
+    with st.expander("Duración, equipo, dificultad y ejercicios que no quiero ver"):
+        tope = st.select_slider("Duración por sesión (min)", options=[20, 30, 40], key="tope")
+        equipo = st.multiselect("Equipo que tengo", EQUIPO, key="equipo_ms", help="Marca solo lo que realmente tienes. \"ancla\": dónde enganchar los pies (Nordic curl). \"agarre_neutro\": barra con agarres paralelos. \"rack\": soporte para sentadillas y press banca. \"discos\" y \"banco\": cuando los tengas")
+        nmax = st.slider("Dificultad máxima de ejercicios", 1, 6, key="nmax_sl", help="Empieza en 2 y súbela cuando domines los ejercicios")
+        desc_max = st.select_slider("Descanso máximo entre series (s)", options=[45, 60, 90, 120], key="desc_max", help="Con menos descanso caben más ejercicios en el mismo tiempo")
+        desc_pesado = st.select_slider("Descanso en el ejercicio pesado (s)", options=[60, 90, 120], key="desc_pesado", help="Para fuerza máxima la evidencia favorece descansos más largos")
+        excl = st.multiselect("Ejercicios que no quiero ver", sorted(e["nombre"] for e in ejercicios), key="excl_ms", help="Escribe para buscar. No volverán a salir en tus planes")
+        if st.button("Guardar mis ajustes"):
+            if guardar_ajustes(cli, {k: st.session_state[k] for k in AJUSTES_DEF}):
+                st.success("Ajustes guardados: se cargarán solos cada vez que abras la app")
+    ej_todos = [dict(e, seg_descanso=seg_efectivo(e, desc_max, desc_pesado)) for e in ejercicios]
+    ej_ef = [e for e in ej_todos if e["nombre"] not in excl]
 
     st.subheader(f"Semana del {lunes.strftime('%d/%m')}")
     if guardado and not st.session_state.get("rehacer"):
@@ -609,15 +695,23 @@ def tab_planificar(ejercicios, cli):
             st.code(b, language=None)
             f, tipo = info_bloque(b, lunes)
             if tipo:
-                with st.expander("Cambiar este día (lugar, tipo e implementos)"):
-                    nombres = {"tiron": "Tracción", "empuje": "Empuje", "pierna": "Pierna"}
+                with st.expander("Cambiar este día (lugar, tipo, implementos y ejercicios)"):
+                    etiquetas = {"tiron": "Tracción", "empuje": "Empuje", "pierna": "Pierna"}
                     c1, c2 = st.columns(2)
                     lug_n = c1.selectbox("Lugar", ["Automático", "Casa", "Plaza"], key=f"lug_{i}")
-                    tipo_n = c2.selectbox("Tipo de día", list(nombres), index=list(nombres).index(tipo), format_func=nombres.get, key=f"tip_{i}")
+                    tipo_n = c2.selectbox("Tipo de día", list(etiquetas), index=list(etiquetas).index(tipo), format_func=etiquetas.get, key=f"tip_{i}")
                     eq_n = st.multiselect("Implementos de este día", EQUIPO, default=equipo, key=f"eq_{i}")
+                    quitar = st.multiselect("No tengo o no quiero estos ejercicios", nombres_en_bloque(b, ejercicios), key=f"quit_{i}")
+                    fijo = st.checkbox("Quitarlos también de los próximos planes", key=f"quitf_{i}") if quitar else False
                     if st.button("Regenerar este día", key=f"cambiar_{i}"):
-                        bloques[i] = bloque_dia(ej_ef, f, tipo_n, "· rutina cambiada", eq_n, nmax, tope, dom, random.Random(), {"Automático": None, "Casa": "casa", "Plaza": "plaza"}[lug_n])
+                        ej_dia = [e for e in ej_ef if e["nombre"] not in quitar]
+                        bloques[i] = bloque_dia(ej_dia, f, tipo_n, "· rutina cambiada", eq_n, nmax, tope, dom, random.Random(), {"Automático": None, "Casa": "casa", "Plaza": "plaza"}[lug_n])
                         try:
+                            if fijo:
+                                datos = {k: st.session_state[k] for k in AJUSTES_DEF}
+                                datos["excl_ms"] = sorted(set(datos["excl_ms"]) | set(quitar))
+                                if guardar_ajustes(cli, datos):
+                                    st.session_state["ajustes_ok"] = False
                             cli.table("planes").upsert({"semana_inicio": str(lunes), "texto": "\n\n".join(bloques)}).execute()
                             st.rerun()
                         except Exception as e:
@@ -659,6 +753,23 @@ def tab_planificar(ejercicios, cli):
         with st.expander("Planes anteriores"):
             sel = st.selectbox("Semana", [x["semana_inicio"] for x in ant], key="plan_ant")
             st.code(next(x["texto"] for x in ant if x["semana_inicio"] == sel), language=None)
+
+    with st.expander("Armar un día a mi manera"):
+        dia_p = st.date_input("Día", value=max(hoy, lunes), key="dia_propio")
+        elegidos = st.multiselect("Ejercicios, en el orden que los harás", sorted(e["nombre"] for e in ejercicios), key="elegidos_propios", help="Escribe para buscar")
+        if st.button("Guardar este día en el plan", disabled=not elegidos):
+            if not lunes <= dia_p < lunes + timedelta(days=7):
+                st.warning("Ese día no está en la semana seleccionada.")
+            else:
+                marca = f"{DIAS[dia_p.weekday()].upper()} {dia_p.strftime('%d/%m')} ·"
+                previos = [x for x in (guardado["texto"].split("\n\n") if guardado else []) if not x.startswith(marca)]
+                todos = sorted(previos + [bloque_propio(ej_todos, dia_p, elegidos)], key=clave_dia)
+                try:
+                    cli.table("planes").upsert({"semana_inicio": str(lunes), "dias": [], "texto": "\n\n".join(todos)} if not guardado else {"semana_inicio": str(lunes), "texto": "\n\n".join(todos)}).execute()
+                    st.session_state["rehacer"] = False
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"No se pudo guardar el día: {e}")
 
     with st.expander("Tu progresión"):
         for fam in CADENAS:
