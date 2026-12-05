@@ -71,6 +71,10 @@ def elegir(ej, slot, equipo, nmax, rng, usados, sin_saltos=False, liviano=False)
 
 
 def series_de(e):
+    return max(2, _series_base(e) + e.get("_extra", 0))  # _extra: -1 suave, +1 fuerte
+
+
+def _series_base(e):
     if e.get("_plio") or e.get("_liviana"):
         return 2
     c = e["categoria"]
@@ -167,19 +171,17 @@ def techo(e):
 def actual(fam, ej, eq, dom):
     """Ejercicio en el que estás en esa cadena: parte del inicio y sube cuando dominas el actual."""
     por = {e["nombre"]: e for e in ej}
-    cad = [por[n] for n in CADENAS[fam] if n in por]
-    if not cad:
-        return None
-    idx = next((i for i, e in enumerate(cad) if e["nombre"] == INICIO[fam]), 0)
-    while idx + 1 < len(cad) and cad[idx]["nombre"] in dom:
+    nombres = CADENAS[fam]
+    idx = nombres.index(INICIO[fam]) if INICIO[fam] in nombres else 0
+    while idx + 1 < len(nombres) and nombres[idx] in dom:
         idx += 1
-    while idx > 0 and not set(cad[idx]["equipo"]) <= eq:
-        idx -= 1
-    if not set(cad[idx]["equipo"]) <= eq:
+    while idx >= 0 and not (nombres[idx] in por and set(por[nombres[idx]]["equipo"]) <= eq):
+        idx -= 1  # si falta el implemento o el ejercicio está excluido, baja un nivel; nunca sube por filtros
+    if idx < 0:
         return None
-    e = dict(cad[idx], es_fijo=True) if fam in FUERZA else dict(cad[idx])
-    if idx + 1 < len(cad):
-        e["_sig"] = cad[idx + 1]["nombre"]
+    e = dict(por[nombres[idx]], es_fijo=True) if fam in FUERZA else dict(por[nombres[idx]])
+    if idx + 1 < len(nombres) and nombres[idx + 1] in por:
+        e["_sig"] = nombres[idx + 1]
     return e
 
 
@@ -543,10 +545,10 @@ GYM_PLANTILLAS = {
 }
 
 
-def gym_dia(ej, foco, mins, equipo, nmax):
+def gym_dia(ej, foco, mins, equipo, nmax, corporal=False):
     """Día completo de gimnasio tradicional con máquina, barra, mancuernas y bandas; prefiere la barra cuando la hay."""
     rng, usados = random.Random(), set()
-    base = [e for e in ej if e["equipo"] and set(e["equipo"]) <= (set(equipo) & GYM) and e["nivel"] <= max(2, nmax)]
+    base = [e for e in ej if (e["equipo"] or corporal) and set(e["equipo"]) <= (set(equipo) & GYM) and e["nivel"] <= max(2, nmax)]
     lista = []
     for cat, _, n, _kw in GYM_PLANTILLAS[foco]:
         c = [e for e in base if e["categoria"] == cat and e["nombre"] not in usados]
@@ -558,17 +560,125 @@ def gym_dia(ej, foco, mins, equipo, nmax):
         lista += sel
     while tiempo(lista) > mins and len(lista) > 2:
         lista.pop()
-    extras = [e for e in base if e["categoria"] == GYM_PLANTILLAS[foco][0][0] and e["nombre"] not in usados]
-    rng.shuffle(extras)
-    for e in extras[:2]:
-        if mins - tiempo(lista) < 4:
+    for cat in [c[0] for c in GYM_PLANTILLAS[foco]] * 2:  # si sobra tiempo, suma ejercicios del enfoque
+        if mins - tiempo(lista) < 4 or len(lista) >= 8:
             break
+        libres = [e for e in base if e["categoria"] == cat and e["nombre"] not in usados]
+        if not libres:
+            continue
+        e = rng.choice(libres)
         lista.append(e)
         if tiempo(lista) > mins:
             lista.pop()
+            break
+        usados.add(e["nombre"])
     if not lista:
         return "No encontré ejercicios de gimnasio compatibles con tu equipo."
-    return texto_dia(f"DÍA DE GIMNASIO · {foco.upper()}", "gym", lista, round(tiempo(lista)), "· adicional")
+    t = texto_dia(f"DÍA DE GIMNASIO · {foco.upper()}", "gym", lista, round(tiempo(lista)), "· adicional")
+    if mins - tiempo(lista) >= 8:
+        t += f"\nAviso: con tu equipo y tus molestias solo alcanzó para ≈{round(tiempo(lista))} min de los {mins}. Marca más implementos o elige otro foco."
+    return t
+
+
+FOCOS_AD = ["Recomiéndame", "Pierna", "Empuje", "Tracción", "Core y hombros", "Potencia", "Velocidad", "Pino / habilidades", "Flexibilidad", "Movimiento"]
+DOLOR = {  # zona -> (categorías que se excluyen, palabras clave de ejercicios que se excluyen)
+    "Piernas": ({"piernas", "velocidad", "locomocion"}, ("push press", "thruster", "clean", "jerk", "snatch", "arranque", "salto", "jump", "swing", "tiron alto", "farmer", "burpee")),
+    "Rodillas": (set(), ("sentadilla", "salto", "zancada", "bulgara", "pistol", "step", "sissy", "shrimp", "skater", "wall sit", "cossack", "extension de cuadriceps", "thruster", "atg", "sprint", "hindu", "clean", "jump", "tiron alto", "snatch", "arranque")),
+    "Espalda baja": (set(), ("peso muerto", "buenos dias", "remo con barra", "clean", "arranque", "snatch", "jerk", "jefferson", "hip thrust", "rumano", "bisagra", "dragon", "swing", "push press", "walkouts")),
+    "Hombros": ({"hombro"}, ("press", "dominada", "chin", "fondo", "flexion", "pino", "handstand", "planche", "jerk", "snatch", "arranque", "remo", "wall walk", "shoulder", "landmine", "l-sit")),
+    "Codos/muñecas": (set(), ("curl", "dominada", "chin", "fondo", "flexion", "triceps", "press", "handstand", "pino", "planche", "muneca", "wall walk", "crow", "frog", "elbow", "remo", "colgado", "dead hang", "landmine")),
+    "Core": ({"core"}, ("plancha", "hollow", "l-sit", "toes", "dragon", "body saw", "rueda", "limpiaparabrisas", "rodillas al pecho", "elevacion de piernas")),
+}
+
+
+def filtrar_dolor(ej, zonas):
+    """Quita los ejercicios que cargan las zonas con molestia. Es una guía general, no un diagnóstico."""
+    cats, kws = set(), []
+    for z in zonas:
+        c, k = DOLOR[z]
+        cats |= c
+        kws += k
+    ok = [e for e in ej if e["categoria"] not in cats and not any(k in e["nombre"].lower() for k in kws)]
+    return ok, len(ej) - len(ok)
+
+
+def adicional_guiado(ej, foco, zonas, lugar, equipo, mins, exigencia, incluir, hist, hoy, nmax, dom, semana):
+    """Un solo punto de entrada: qué trabajar, qué duele, dónde, cuánto tiempo y qué exigencia."""
+    rng = random.Random()
+    extra = {"Suave": -1, "Moderada": 0, "Fuerte": 1}[exigencia]
+    nm = {"Suave": 1, "Moderada": max(2, nmax), "Fuerte": max(3, nmax)}[exigencia]
+    base, quitados = filtrar_dolor([dict(e, _extra=extra) for e in ej], zonas)
+    permitido = {"Casa": CASA, "Plaza": PLAZA, "Gimnasio": GYM | {"lastre"}}[lugar]
+    eq = [x for x in equipo if x in permitido]
+    ult = ultimos(hist)
+
+    if foco == "Recomiéndame":
+        if exigencia == "Suave":
+            foco = "Flexibilidad"
+        elif mins > 25:  # con tiempo, lo que más llevas sin trabajar
+            t = max(ORDEN, key=lambda x: ((hoy - ult[x]).days if x in ult else 99, -ORDEN.index(x)))
+            foco = {"tiron": "Tracción", "empuje": "Empuje", "pierna": "Pierna"}[t]
+    if foco == "Recomiéndame":  # poco tiempo: algo corto e intenso
+        texto = recomendar(base, mins, 3, 1, [], hist, eq, hoy)
+    elif foco in ("Pierna", "Empuje", "Tracción"):
+        tipo = {"Pierna": "pierna", "Empuje": "empuje", "Tracción": "tiron"}[foco]
+        if lugar == "Gimnasio":
+            texto = gym_dia(base, {"pierna": "Pierna (gimnasio)", "empuje": "Pecho y tríceps", "tiron": "Espalda y bíceps"}[tipo], mins, eq, nm)
+        else:
+            texto = bloque_dia(base, hoy, tipo, "· adicional", eq, nm, mins, dom, rng, "casa" if lugar == "Casa" else "plaza")
+    elif foco == "Core y hombros":
+        texto = gym_dia(base, "Core y hombros", mins, eq, nm, True)
+    elif foco == "Potencia":
+        if "barra_olimpica" in eq:
+            texto = barra_potencia(base, eq, nm)
+        else:
+            texto = "No tienes la barra olímpica marcada para hoy, así que armé potencia con tu cuerpo.\n" + recomendar(base, min(mins, 25), 3, 1, [], hist, eq, hoy)
+    elif foco == "Velocidad":
+        if set(zonas) & {"Piernas", "Rodillas"}:
+            texto = "Hoy no: la velocidad exige mucho a las piernas y las rodillas. Prueba Flexibilidad o un foco de tren superior."
+        else:
+            texto = velocidad_100(semana)
+    elif foco == "Pino / habilidades":
+        if set(zonas) & {"Hombros", "Codos/muñecas"}:
+            texto = "Hoy no: el pino carga hombros, codos y muñecas. Prueba Flexibilidad o un foco de piernas."
+        else:
+            texto = recomendar(base, mins, 3, 1, [], hist, eq, hoy, "pino")
+    elif foco == "Flexibilidad":
+        texto = recuperacion(base, mins, hist, hoy, eq)
+    else:
+        texto = flow(base, eq)
+
+    objetivo = {"Pierna": "piernas", "Empuje": "empuje", "Tracción": "tiron"}.get(foco)
+    if objetivo and texto and not any(e["categoria"] == objetivo for e in base if e["nombre"] in nombres_en_bloque(texto, base)):
+        texto += f"\nAviso: con esa molestia o ese equipo no quedaron ejercicios de {foco.lower()}; el día se completó con otros. Prueba Flexibilidad o cambia el foco."
+    if incluir and incluir != "(ninguno)" and incluir not in texto:
+        por = {e["nombre"]: e for e in base if set(e["equipo"]) <= set(eq)}
+        if incluir in por:
+            texto += "\nIncluido por ti:\n" + linea("+", por[incluir], series_de(por[incluir]))
+        else:
+            texto += f"\nNo pude incluir {incluir}: tu equipo, el lugar o tu molestia lo excluyen."
+    if not texto or not texto.strip():
+        texto = "No encontré nada para esa combinación. Prueba otro foco, más implementos o Flexibilidad."
+    if zonas:
+        texto = f"Molestia en: {', '.join(zonas)}. Excluí los ejercicios que cargan esa zona. Si el dolor es agudo, mejor descansa o consulta a un profesional.\n" + texto
+    return texto
+
+
+def guardar_bloque_en_plan(cli, lunes, f, texto):
+    """Agrega el adicional al plan de esa semana sin pisar el día planificado."""
+    marca = f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')} · ADICIONAL"
+    previo = cargar_plan(cli, lunes)
+    bloques = [x for x in (previo["texto"].split("\n\n") if previo else []) if not x.startswith(marca)]
+    bloques.append(f"{marca}\n{texto}")
+    fila = {"semana_inicio": str(lunes), "texto": "\n\n".join(sorted(bloques, key=clave_dia))}
+    if not previo:
+        fila["dias"] = []
+    try:
+        cli.table("planes").upsert(fila).execute()
+        return True
+    except Exception as e:
+        st.error(f"No se pudo guardar: {e}")
+        return False
 
 
 # ---------- pantalla ----------
@@ -644,6 +754,40 @@ def clave_dia(b):
     return (int(m.group(2)), int(m.group(1))) if m else (99, 99)
 
 
+NOMBRE_TIPO = {"tiron": "Tracción", "empuje": "Empuje", "pierna": "Pierna"}
+TIPO_DIA = {"tiron": "tiron", "empuje": "habilidades_empuje", "pierna": "piernas_velocidad"}
+RAZONES = ["No puedo ir a la plaza", "Me falta un implemento", "Tengo poco tiempo", "Mover a otro día"]
+
+
+def pendientes(bloques, lunes, hoy, hist):
+    """Días planificados anteriores a hoy que no tienen una sesión registrada del mismo tipo."""
+    sesiones = [(j, h) for j, h in enumerate(hist) if h["fecha"] >= str(lunes)]
+    usadas, pend = set(), []
+    for i, b in enumerate(bloques):
+        f, tipo = info_bloque(b, lunes)
+        if not tipo or f >= hoy:
+            continue
+        hecha = next((j for j, h in sesiones if j not in usadas and h["tipo_dia"] == TIPO_DIA[tipo]), None)
+        if hecha is None:
+            pend.append((i, f, tipo))
+        else:
+            usadas.add(hecha)
+    return pend
+
+
+def mover_bloque(b, f):
+    return re.sub(r"^[A-ZÁÉÍÓÚ]+ \d{2}/\d{2}", f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')}", b, count=1)
+
+
+def guardar_bloques(cli, lunes, bloques):
+    try:
+        cli.table("planes").upsert({"semana_inicio": str(lunes), "texto": "\n\n".join(sorted(bloques, key=clave_dia))}).execute()
+        return True
+    except Exception as e:
+        st.error(f"No se pudo guardar el cambio: {e}")
+        return False
+
+
 def cargar_plan(cli, lunes):
     try:
         r = cli.table("planes").select("texto,dias").eq("semana_inicio", str(lunes)).execute().data
@@ -691,10 +835,40 @@ def tab_planificar(ejercicios, cli):
     if guardado and not st.session_state.get("rehacer"):
         st.caption("Plan guardado de esta semana")
         bloques = guardado["texto"].split("\n\n")
+        pend = pendientes(bloques, lunes, hoy, hist) if lunes <= hoy else []
+        if pend:
+            st.warning("Te quedó pendiente: " + ", ".join(f"{NOMBRE_TIPO[t]} del {DIAS[f.weekday()].lower()}" for _, f, t in pend))
+            for i, f, tipo in pend:
+                with st.expander(f"Recuperar: {NOMBRE_TIPO[tipo]} del {DIAS[f.weekday()].lower()}"):
+                    r1, r2 = st.columns(2)
+                    lug_r = r1.segmented_control("Dónde", ["Casa", "Plaza"], default="Casa", key=f"rec_lug_{i}") or "Casa"
+                    dia_r = r2.date_input("Cuándo", value=hoy, min_value=hoy, key=f"rec_dia_{i}")
+                    if st.button("Armar para recuperarlo", key=f"rec_btn_{i}"):
+                        bloques[i] = bloque_dia(ej_ef, dia_r, tipo, "· recuperación de lo pendiente", equipo, nmax, tope, dom, random.Random(), lug_r.lower())
+                        if guardar_bloques(cli, lunes, bloques):
+                            st.rerun()
         for i, b in enumerate(bloques):
             st.code(b, language=None)
             f, tipo = info_bloque(b, lunes)
             if tipo:
+                with st.expander("No puedo hacer este día"):
+                    razon = st.selectbox("¿Qué pasó?", RAZONES, key=f"raz_{i}")
+                    faltan, tmin, nueva = [], tope, f
+                    if razon == RAZONES[1]:
+                        faltan = st.multiselect("Implementos que no tengo hoy", EQUIPO, key=f"falt_{i}")
+                    elif razon == RAZONES[2]:
+                        tmin = st.segmented_control("Tiempo disponible (min)", [15, 20, 30, 40], default=20, key=f"tmin_{i}") or 20
+                    elif razon == RAZONES[3]:
+                        nueva = st.date_input("Nuevo día", value=max(hoy, f) + timedelta(days=1), key=f"mov_{i}")
+                    if st.button("Aplicar", key=f"apl_{i}"):
+                        if razon == RAZONES[3]:
+                            bloques[i] = mover_bloque(b, nueva)
+                        else:
+                            eq_d = [x for x in equipo if x not in faltan]
+                            lugar_act = "casa" if "(en casa)" in b.split("\n", 1)[0] else "plaza"  # conserva el lugar actual del día
+                            bloques[i] = bloque_dia(ej_ef, f, tipo, f"· ajustado: {razon.lower()}", eq_d, nmax, tmin, dom, random.Random(), "casa" if razon == RAZONES[0] else lugar_act)
+                        if guardar_bloques(cli, lunes, bloques):
+                            st.rerun()
                 with st.expander("Cambiar este día (lugar, tipo, implementos y ejercicios)"):
                     etiquetas = {"tiron": "Tracción", "empuje": "Empuje", "pierna": "Pierna"}
                     c1, c2 = st.columns(2)
@@ -779,32 +953,28 @@ def tab_planificar(ejercicios, cli):
 
     st.divider()
     st.subheader("Adicional de hoy")
-    c1, c2, c3 = st.columns(3)
-    mins = c1.select_slider("Tiempo (min)", options=[10, 15, 20, 25, 30, 40, 50, 60], value=20, key="adic_mins")
-    energia = c2.slider("Energía hoy", 1, 5, 3, key="adic_energia")
-    dolor = c3.slider("Dolor muscular", 1, 5, 2, key="adic_dolor")
-    zonas = st.multiselect("Zona con molestia (opcional)", list(ZONAS), key="adic_zonas")
-    modo = st.radio("Tipo", ["Recomendado", "Parada de manos (casa)", "Velocidad 100 m (cancha)", "Movimiento / flow (casa)", "Potencia con barra (casa)", "Recuperación / flexibilidad (casa)", "Día de gimnasio tradicional", "Otro día de pierna (atleta, casa)"], horizontal=True, key="adic_modo")
-    foco = "Pecho y tríceps"
-    if modo.startswith("Día de gimnasio"):
-        foco = st.selectbox("Enfoque del día", list(GYM_PLANTILLAS), key="gym_foco")
+    foco = st.pills("¿Qué quieres trabajar?", FOCOS_AD, default="Recomiéndame", key="ad_foco") or "Recomiéndame"
+    zonas = st.pills("¿Te duele alguna parte?", list(DOLOR), selection_mode="multi", key="ad_dolor") or []
+    lugar = st.segmented_control("¿Dónde?", ["Casa", "Plaza", "Gimnasio"], default="Casa", key="ad_lugar") or "Casa"
+    mins = st.segmented_control("¿Cuánto tiempo? (min)", [15, 25, 40, 60], default=25, key="ad_tiempo") or 25
+    exigencia = st.segmented_control("¿Qué exigencia?", ["Suave", "Moderada", "Fuerte"], default="Moderada", key="ad_exig") or "Moderada"
+    with st.expander("Implementos de hoy y ejercicio a incluir"):
+        eq_hoy = st.multiselect("Implementos de hoy", EQUIPO, default=equipo, key="ad_eq")
+        incluir = st.selectbox("¿Quieres incluir un ejercicio en particular?", ["(ninguno)"] + sorted(e["nombre"] for e in ejercicios), key="ad_incluir")
     semana = 1
-    if modo.startswith("Velocidad"):
-        semana = st.selectbox("Semana del ciclo", [1, 2, 3, 4], index=semana_ciclo(cli) - 1, key="vel_sem", help="Se calcula según tus sesiones registradas como velocidad_100m; puedes cambiarla")
-    if st.button("Recomendar adicional"):
-        if modo.startswith("Velocidad"):
-            st.session_state["adicional"] = velocidad_100(semana)
-        elif modo.startswith("Movimiento"):
-            st.session_state["adicional"] = flow(ej_ef, equipo)
-        elif modo.startswith("Potencia"):
-            st.session_state["adicional"] = barra_potencia(ej_ef, equipo, nmax)
-        elif modo.startswith("Recuperación"):
-            st.session_state["adicional"] = recuperacion(ej_ef, mins, hist, hoy, equipo)
-        elif modo.startswith("Día de gimnasio"):
-            st.session_state["adicional"] = gym_dia(ej_ef, foco, mins, equipo, nmax)
-        elif modo.startswith("Otro día de pierna"):
-            st.session_state["adicional"] = bloque_dia(ej_ef, hoy, "pierna", "· adicional", equipo, nmax, mins, dom, random.Random(), "casa")
-        else:
-            st.session_state["adicional"] = recomendar(ej_ef, mins, energia, dolor, zonas, hist, equipo, hoy, "pino" if modo.startswith("Parada") else "auto")
+    if foco == "Velocidad":
+        semana = st.selectbox("Semana del ciclo de velocidad", [1, 2, 3, 4], index=semana_ciclo(cli) - 1, key="ad_semana", help="Se calcula según tus sesiones registradas como velocidad_100m; puedes cambiarla")
+
+    def armar():
+        st.session_state["adicional"] = adicional_guiado(ej_ef, foco, zonas, lugar, eq_hoy, mins, exigencia, incluir, hist, hoy, nmax, dom, semana)
+
+    b1, b2 = st.columns(2)
+    if b1.button("Armar adicional", type="primary", use_container_width=True):
+        armar()
     if st.session_state.get("adicional"):
+        if b2.button("Otra versión", use_container_width=True):
+            armar()
         st.code(st.session_state["adicional"], language=None)
+        if st.button("Guardar en el plan de hoy"):
+            if guardar_bloque_en_plan(cli, hoy - timedelta(days=hoy.weekday()), hoy, st.session_state["adicional"]):
+                st.success("Guardado en el plan de esta semana")
