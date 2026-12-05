@@ -11,7 +11,7 @@ TIPO_MAP = {"tiron": "tiron", "habilidades_empuje": "empuje", "piernas_velocidad
 CASA = {"mancuernas", "bandas", "cajon", "cancha", "trx", "rueda", "maquina", "kettlebell", "ancla", "barra_olimpica", "rack", "lastre", "discos", "banco"}
 PLAZA = {"barra", "paralelas", "bandas", "agarre_neutro", "lastre", "cancha"}
 EQ_TIPO = {"pierna": CASA, "empuje": PLAZA, "tiron": PLAZA}  # pierna en casa; empuje y tirón en la plaza
-GYM = {"maquina", "mancuernas", "bandas", "rueda", "cajon", "barra_olimpica", "banco", "rack", "discos"}
+GYM = {"maquina", "mancuernas", "bandas", "rueda", "cajon", "barra_olimpica", "banco", "rack", "discos", "trx", "kettlebell", "lastre"}
 ZONAS = {"Tren superior": {"empuje", "tiron", "hombro", "habilidad"}, "Piernas": {"piernas", "velocidad"}, "Core": {"core"}}
 INF = ("sentadilla profunda", "tobillo", "estocada", "isquio", "apertura", "hip cars", "ankle cars", "90/90", "cossack hold", "tibial", "pancake")
 SUP = ("escapular", "rotacion", "bear", "shoulder cars", "muneca")
@@ -52,6 +52,7 @@ PLANTILLAS = {
 }
 TITULOS = {"pierna": "PIERNA + VELOCIDAD", "empuje": "EMPUJE + HABILIDADES", "tiron": "TRACCIÓN + HABILIDADES"}
 LUGAR_DEFECTO = {"pierna": "casa", "empuje": "plaza", "tiron": "plaza"}
+TITULOS_CASA = {"tiron": "TRACCIÓN · GIMNASIO", "empuje": "EMPUJE · GIMNASIO"}  # en casa el día es de gimnasio; en la plaza, de calistenia
 
 
 # ---------- utilidades ----------
@@ -328,6 +329,15 @@ def texto_dia(titulo, tipo, lista, total, nota, lug="plaza"):
 
 def bloque_dia(ej, f, tipo, nota, equipo, nmax, tope, dom, rng, lugar=None):
     lug = lugar_de(tipo, lugar)
+    if lug == "casa" and tipo in ("tiron", "empuje"):  # en casa: día de gimnasio (máquina, barra, mancuernas, TRX, bandas)
+        lista = armar_gym(ej, {"tiron": "Espalda y bíceps", "empuje": "Pecho y tríceps"}[tipo], tope, set(equipo) & CASA, nmax)
+        titulo = f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')} · {TITULOS_CASA[tipo]} (en casa)"
+        t = texto_dia(titulo, "gym", lista, round(tiempo(lista)), nota, lug)
+        if len(lista) < 4:
+            t += "\nAviso: hay pocos ejercicios de gimnasio compatibles con tu equipo. Marca más implementos en tus ajustes."
+        elif tope - tiempo(lista) >= 8:
+            t += f"\nAviso: con tu equipo solo alcanzó para ≈{round(tiempo(lista))} min de los {tope}."
+        return t
     lista, total = armar_dia(ej, tipo, equipo, nmax, rng, tope, dom, lug)
     titulo = f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')} · {TITULOS[tipo]} ({'en casa' if lug == 'casa' else 'plaza'})"
     t = texto_dia(titulo, tipo, lista, total, nota, lug)
@@ -351,7 +361,7 @@ def info_bloque(b, lunes):
     """Saca la fecha y el tipo de día desde el encabezado del bloque guardado."""
     cab = b.split("\n", 1)[0]
     m = re.search(r"(\d{2})/(\d{2})", cab)
-    tipo = next((t for t, tit in TITULOS.items() if tit in cab), None)
+    tipo = next((t for d in (TITULOS, TITULOS_CASA) for t, tit in d.items() if tit in cab), None)
     if not m or not tipo:
         return None, None
     f = date(lunes.year, int(m.group(2)), int(m.group(1)))
@@ -537,21 +547,32 @@ def barra_potencia(ej, equipo, nmax=2):
     return "\n".join(out)
 
 
+PRESS_KW = ("press de pecho", "press en suelo", "press banca", "press inclinado", "press en landmine", "flexion", "fondo")
 GYM_PLANTILLAS = {
-    "Pecho y tríceps": [("empuje", None, 3, None), ("hombro", None, 1, None), ("core", None, 1, None)],
-    "Espalda y bíceps": [("tiron", None, 3, None), ("hombro", None, 1, None), ("core", None, 1, None)],
+    # empuje: 2 compuestos de pecho + 1 tríceps + hombro (press y laterales) + core
+    "Pecho y tríceps": [("empuje", None, 2, PRESS_KW), ("empuje", None, 1, ("triceps", "press cerrado")),
+                        ("hombro", None, 1, ("press", "elevaciones laterales")), ("core", None, 1, None)],
+    # tracción: 2 compuestos de espalda + 1 bíceps + hombro posterior + core
+    "Espalda y bíceps": [("tiron", None, 2, ("jalon", "remo")), ("tiron", None, 1, ("curl",)),
+                         ("hombro", None, 1, ("face pull", "pajaros", "t raise", "y raise")), ("core", None, 1, None)],
+    # un solo día de tren superior: biseries antagonistas empuje + tracción
+    "Tren superior completo": [("empuje", None, 1, PRESS_KW), ("tiron", None, 1, ("jalon", "remo")),
+                               ("empuje", None, 1, ("press", "fondo", "triceps")), ("tiron", None, 1, ("jalon", "remo", "curl")),
+                               ("hombro", None, 1, None), ("core", None, 1, None)],
     "Pierna (gimnasio)": [("piernas", None, 3, None), ("core", None, 1, None)],
     "Core y hombros": [("core", None, 3, None), ("hombro", None, 2, None)],
 }
 
 
-def gym_dia(ej, foco, mins, equipo, nmax, corporal=False):
-    """Día completo de gimnasio tradicional con máquina, barra, mancuernas y bandas; prefiere la barra cuando la hay."""
+def armar_gym(ej, foco, mins, equipo, nmax, corporal=False):
+    """Lista de ejercicios de un día de gimnasio con máquina, barra, mancuernas, TRX y bandas; prefiere la barra cuando la hay."""
     rng, usados = random.Random(), set()
     base = [e for e in ej if (e["equipo"] or corporal) and set(e["equipo"]) <= (set(equipo) & GYM) and e["nivel"] <= max(2, nmax)]
     lista = []
-    for cat, _, n, _kw in GYM_PLANTILLAS[foco]:
+    for cat, _, n, kw in GYM_PLANTILLAS[foco]:
         c = [e for e in base if e["categoria"] == cat and e["nombre"] not in usados]
+        if kw:
+            c = [e for e in c if any(k in e["nombre"].lower() for k in kw)] or c  # si no hay, usa cualquiera de la categoría
         rng.shuffle(c)
         barra = [e for e in c if "barra_olimpica" in e["equipo"]]
         otros = [e for e in c if "barra_olimpica" not in e["equipo"]]
@@ -560,10 +581,15 @@ def gym_dia(ej, foco, mins, equipo, nmax, corporal=False):
         lista += sel
     while tiempo(lista) > mins and len(lista) > 2:
         lista.pop()
-    for cat in [c[0] for c in GYM_PLANTILLAS[foco]] * 2:  # si sobra tiempo, suma ejercicios del enfoque
-        if mins - tiempo(lista) < 4 or len(lista) >= 8:
+    plan = GYM_PLANTILLAS[foco]
+    sumar = (0, 1) if foco == "Tren superior completo" else (0,)  # si sobra tiempo, solo se suman ejercicios compuestos
+    for idx in sumar * 2:
+        if mins - tiempo(lista) < 4 or len(lista) >= 7:
             break
+        cat, _, _n, kw = plan[idx]
         libres = [e for e in base if e["categoria"] == cat and e["nombre"] not in usados]
+        if kw:
+            libres = [e for e in libres if any(k in e["nombre"].lower() for k in kw)] or libres
         if not libres:
             continue
         e = rng.choice(libres)
@@ -572,6 +598,11 @@ def gym_dia(ej, foco, mins, equipo, nmax, corporal=False):
             lista.pop()
             break
         usados.add(e["nombre"])
+    return lista
+
+
+def gym_dia(ej, foco, mins, equipo, nmax, corporal=False):
+    lista = armar_gym(ej, foco, mins, equipo, nmax, corporal)
     if not lista:
         return "No encontré ejercicios de gimnasio compatibles con tu equipo."
     t = texto_dia(f"DÍA DE GIMNASIO · {foco.upper()}", "gym", lista, round(tiempo(lista)), "· adicional")
@@ -580,7 +611,7 @@ def gym_dia(ej, foco, mins, equipo, nmax, corporal=False):
     return t
 
 
-FOCOS_AD = ["Recomiéndame", "Pierna", "Empuje", "Tracción", "Core y hombros", "Potencia", "Velocidad", "Pino / habilidades", "Flexibilidad", "Movimiento"]
+FOCOS_AD = ["Recomiéndame", "Pierna", "Empuje", "Tracción", "Tren superior", "Core y hombros", "Potencia", "Velocidad", "Pino / habilidades", "Flexibilidad", "Movimiento"]
 DOLOR = {  # zona -> (categorías que se excluyen, palabras clave de ejercicios que se excluyen)
     "Piernas": ({"piernas", "velocidad", "locomocion"}, ("push press", "thruster", "clean", "jerk", "snatch", "arranque", "salto", "jump", "swing", "tiron alto", "farmer", "burpee")),
     "Rodillas": (set(), ("sentadilla", "salto", "zancada", "bulgara", "pistol", "step", "sissy", "shrimp", "skater", "wall sit", "cossack", "extension de cuadriceps", "thruster", "atg", "sprint", "hindu", "clean", "jump", "tiron alto", "snatch", "arranque")),
@@ -608,7 +639,8 @@ def adicional_guiado(ej, foco, zonas, lugar, equipo, mins, exigencia, incluir, h
     extra = {"Suave": -1, "Moderada": 0, "Fuerte": 1}[exigencia]
     nm = {"Suave": 1, "Moderada": max(2, nmax), "Fuerte": max(3, nmax)}[exigencia]
     base, quitados = filtrar_dolor([dict(e, _extra=extra) for e in ej], zonas)
-    permitido = {"Casa": CASA, "Plaza": PLAZA, "Gimnasio": GYM | {"lastre"}}[lugar]
+    lugar = "Casa" if lugar == "Gimnasio" else lugar
+    permitido = {"Casa": CASA, "Plaza": PLAZA}[lugar]
     eq = [x for x in equipo if x in permitido]
     ult = ultimos(hist)
 
@@ -622,10 +654,12 @@ def adicional_guiado(ej, foco, zonas, lugar, equipo, mins, exigencia, incluir, h
         texto = recomendar(base, mins, 3, 1, [], hist, eq, hoy)
     elif foco in ("Pierna", "Empuje", "Tracción"):
         tipo = {"Pierna": "pierna", "Empuje": "empuje", "Tracción": "tiron"}[foco]
-        if lugar == "Gimnasio":
-            texto = gym_dia(base, {"pierna": "Pierna (gimnasio)", "empuje": "Pecho y tríceps", "tiron": "Espalda y bíceps"}[tipo], mins, eq, nm)
+        texto = bloque_dia(base, hoy, tipo, "· adicional", eq, nm, mins, dom, rng, "casa" if lugar == "Casa" else "plaza")
+    elif foco == "Tren superior":
+        if lugar == "Plaza":
+            texto = "En la plaza el tren superior va por separado: elige Empuje o Tracción (calistenia). El día completo es para casa."
         else:
-            texto = bloque_dia(base, hoy, tipo, "· adicional", eq, nm, mins, dom, rng, "casa" if lugar == "Casa" else "plaza")
+            texto = gym_dia(base, "Tren superior completo", mins, eq, nm)
     elif foco == "Core y hombros":
         texto = gym_dia(base, "Core y hombros", mins, eq, nm, True)
     elif foco == "Potencia":
@@ -895,7 +929,7 @@ def tab_planificar(ejercicios, cli):
             st.session_state["variante"] = st.session_state.get("variante", 0) + 1
             st.rerun()
     else:
-        st.caption("Marca los días que puedes entrenar (máximo 3).")
+        st.caption("Marca los días que puedes entrenar (máximo 3). Casa = gimnasio (máquina, barra, mancuernas) · Plaza = calistenia. Auto: pierna en casa, tracción y empuje en la plaza.")
         fechas, lugares = [], {}
         for i, col in enumerate(st.columns(7)):
             f = lunes + timedelta(days=i)
@@ -955,7 +989,7 @@ def tab_planificar(ejercicios, cli):
     st.subheader("Adicional de hoy")
     foco = st.pills("¿Qué quieres trabajar?", FOCOS_AD, default="Recomiéndame", key="ad_foco") or "Recomiéndame"
     zonas = st.pills("¿Te duele alguna parte?", list(DOLOR), selection_mode="multi", key="ad_dolor") or []
-    lugar = st.segmented_control("¿Dónde?", ["Casa", "Plaza", "Gimnasio"], default="Casa", key="ad_lugar") or "Casa"
+    lugar = st.segmented_control("¿Dónde?", ["Casa", "Plaza"], default="Casa", key="ad_lugar", help="Casa = gimnasio en casa (máquina, barra, mancuernas). Plaza = calistenia.") or "Casa"
     mins = st.segmented_control("¿Cuánto tiempo? (min)", [15, 25, 40, 60], default=25, key="ad_tiempo") or 25
     exigencia = st.segmented_control("¿Qué exigencia?", ["Suave", "Moderada", "Fuerte"], default="Moderada", key="ad_exig") or "Moderada"
     with st.expander("Implementos de hoy y ejercicio a incluir"):
