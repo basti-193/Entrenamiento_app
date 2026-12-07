@@ -1,7 +1,7 @@
 -- PLANIFICADOR SEMANAL: equipo nuevo, ejercicios de gimnasio y tabla de planes
 alter table ejercicios drop constraint if exists ejercicios_categoria_check;
 alter table ejercicios add constraint ejercicios_categoria_check
-  check (categoria in ('tiron','empuje','piernas','core','habilidad','velocidad','movilidad','hombro'));
+  check (categoria in ('tiron','empuje','piernas','core','habilidad','velocidad','movilidad','hombro','locomocion','recuperacion'));
 
 -- Kettlebell de 4 kg es muy liviana: estos ejercicios pasan a mancuerna de 14 kg
 update ejercicios set equipo = '{mancuernas}', notas_tecnicas = 'Con mancuerna de 14 kg a dos manos'

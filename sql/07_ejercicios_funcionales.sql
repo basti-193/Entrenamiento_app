@@ -1,7 +1,7 @@
 -- LISTADO FUNCIONAL: tren inferior, locomocion, empuje, tiron, core, movilidad, potencia, habilidades y velocidad estatica
 alter table ejercicios drop constraint if exists ejercicios_categoria_check;
 alter table ejercicios add constraint ejercicios_categoria_check
-  check (categoria in ('tiron','empuje','piernas','core','habilidad','velocidad','movilidad','hombro','locomocion'));
+  check (categoria in ('tiron','empuje','piernas','core','habilidad','velocidad','movilidad','hombro','locomocion','recuperacion'));
 
 insert into ejercicios (nombre, categoria, equipo, nivel, es_fijo, tipo_medida, objetivo_max, notas_tecnicas, seg_trabajo, seg_descanso) values
 -- Cuadriceps y rodillas
