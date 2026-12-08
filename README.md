@@ -38,7 +38,8 @@ Un `insert into ejercicios (...)` con: nombre, categoria (tiron, empuje, piernas
 
 ## Reglas del plan
 - **Casa = gimnasio** (máquina, barra, mancuernas, TRX, bandas). **Plaza = calistenia.**
-- Auto: pierna en casa, tracción y empuje en la plaza. Cada día se puede cambiar desde el menú ⋯ de su tarjeta.
+- Al planificar, marcas los días y eliges **qué entrenar** (Auto, Tracción, Empuje o Pierna) y **dónde** (Auto, Casa o Plaza) en cada uno. En Auto, la app escoge lo que más tiempo llevas sin trabajar y evita repetir lo que tú elegiste; pierna va en casa y tracción y empuje en la plaza.
+- Después, cada día se puede cambiar con el botón **Cambiar** de su tarjeta.
 - Los ejercicios con progresión (dominada, fondo, flexión, L-sit, pierna unilateral, cadera) suben de nivel cuando completas 3 o más series en el tope del rango, en dos sesiones seguidas. Para que cuente, registra tus series en **Registrar sesión**.
 
 ## Problemas comunes

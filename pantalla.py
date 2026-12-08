@@ -11,6 +11,7 @@ from motor import *  # noqa: F401,F403
 
 A_MI_GUSTO = "Cambiar a mi gusto"
 LUGARES = {"Automático": None, "Casa": "casa", "Plaza": "plaza"}
+QUE_ENTRENAR = {"Auto": None, "Tracción": "tiron", "Empuje": "empuje", "Pierna": "pierna"}
 
 
 def tab_planificar(ejercicios, cli):
@@ -97,19 +98,26 @@ def _pestana_semana(ctx):
 
 def _planificar(ctx):
     cli, hoy, lunes = ctx.cli, ctx.hoy, ctx.lunes
-    st.caption("Marca los días que puedes entrenar (máximo 3). Casa = gimnasio · Plaza = calistenia. En Auto: pierna en casa, tracción y empuje en la plaza.")
-    fechas, lugares = [], {}
+    st.caption("1. Marca los días que puedes entrenar (máximo 3).")
+    fechas = []
     for i, col in enumerate(st.columns(7)):
         f = lunes + timedelta(days=i)
         if col.checkbox(f"{DIAS[i][:3]} {f.day}", key=f"dia_{f}", disabled=f < hoy):
             fechas.append(f)
-            lugares[f] = {"Auto": None, "Casa": "casa", "Plaza": "plaza"}[col.selectbox("Lugar", ["Auto", "Casa", "Plaza"], key=f"lugar_{f}", label_visibility="collapsed")]
+    tipos, lugares = {}, {}
+    if fechas:
+        st.caption("2. Elige qué haces cada día. En Auto, la app escoge lo que más tiempo llevas sin entrenar. Casa = gimnasio · Plaza = calistenia (en Auto: pierna en casa, tracción y empuje en la plaza).")
+        for f in sorted(fechas):
+            c0, c1, c2 = st.columns([2, 2, 2], vertical_alignment="bottom")
+            c0.markdown(f"**{DIAS[f.weekday()]} {f.strftime('%d/%m')}**")
+            tipos[f] = QUE_ENTRENAR[c1.selectbox("Qué entrenar", list(QUE_ENTRENAR), key=f"tipo_{f}")]
+            lugares[f] = {"Auto": None, "Casa": "casa", "Plaza": "plaza"}[c2.selectbox("Dónde", ["Auto", "Casa", "Plaza"], key=f"lugar_{f}")]
     if len(fechas) > 3:
         st.warning("Marca máximo 3 días.")
     elif st.button("Planificar semana", type="primary", disabled=not fechas, use_container_width=True):
         iso = lunes.isocalendar()
         semilla = int(f"{iso.year}{iso.week:02d}") + st.session_state.get("variante", 0)
-        texto = generar_plan(ctx.ej_ef, fechas, ctx.hist, ctx.equipo, ctx.nmax, semilla, ctx.tope, ctx.dom, lugares)
+        texto = generar_plan(ctx.ej_ef, fechas, ctx.hist, ctx.equipo, ctx.nmax, semilla, ctx.tope, ctx.dom, lugares, tipos)
         try:
             cli.table("planes").upsert({"semana_inicio": str(lunes), "dias": [str(f) for f in fechas], "texto": texto}).execute()
             st.session_state["rehacer"] = False
@@ -147,10 +155,10 @@ def _plan_guardado(ctx):
         f, tipo = info_bloque(b, lunes)
         titulo, detalle = _titulo(b, f, tipo, estados.get(i, ""))
         with st.container(border=True):
-            c1, c2 = st.columns([6, 1], vertical_alignment="center")
+            c1, c2 = st.columns([3, 2], vertical_alignment="center")
             c1.markdown(f"**{titulo}**  \n{detalle}")
             if tipo:
-                with c2.popover("⋯", help="Cambiar este día"):
+                with c2.popover("Cambiar", icon=":material/edit:", help="Cambiar este día", use_container_width=True):
                     _cambiar_dia(ctx, i, b, bloques, f, tipo)
             with st.expander("Ver ejercicios", expanded=(i == primero_abierto)):
                 st.code(_filtrar_detalle(b, ver_tec), language=None)

@@ -45,8 +45,12 @@ lun = date.today() - timedelta(days=date.today().weekday()) + timedelta(days=7)
 for d in (0, 2, 4):
     at.checkbox(key=f"dia_{lun + timedelta(days=d)}").set_value(True).run()
 at.selectbox(key=f"lugar_{lun + timedelta(days=2)}").set_value("Casa").run()
+at.selectbox(key=f"tipo_{lun + timedelta(days=0)}").set_value("Pierna").run()  # el primer día lo elijo yo: pierna
 boton(at, label="Planificar semana").click().run()
 ok("planificar y guardar", not at.exception and len(at.code) == 3, f"{len(at.code)} días")
+cabeceras = [c.value.split("\n")[0] for c in at.code]
+ok("el día que elegí como Pierna sale de pierna", "PIERNA" in cabeceras[0], cabeceras[0][:40])
+ok("los días en Auto no repiten pierna", all("PIERNA" not in c for c in cabeceras[1:]))
 
 # 2. menú de cada día (arriba de la tarjeta)
 at.selectbox(key="raz_1").set_value("Me falta un implemento").run()
@@ -56,7 +60,12 @@ ok("no puedo hacer este día: falta implemento", not at.exception)
 at.selectbox(key="raz_0").set_value("Cambiar a mi gusto").run()
 at.selectbox(key="lug_0").set_value("Casa").run()
 boton(at, key="apl_0").click().run()
-ok("cambiar a mi gusto: tracción en casa es gimnasio", not at.exception and "GIMNASIO" in at.code[0].value.split("\n")[0])
+ok("cambiar a mi gusto: el día pasa a casa", not at.exception and "(en casa)" in at.code[0].value.split("\n")[0])
+at.selectbox(key="raz_1").set_value("Cambiar a mi gusto").run()
+at.selectbox(key="lug_1").set_value("Casa").run()
+at.selectbox(key="tip_1").set_value("tiron").run()  # el valor interno; "Tracción" es solo la etiqueta
+boton(at, key="apl_1").click().run()
+ok("cambiar a mi gusto: tracción en casa es gimnasio", not at.exception and "TRACCIÓN · GIMNASIO" in at.code[1].value.split("\n")[0], at.code[1].value.split("\n")[0][:50])
 at.toggle(key="ver_tec").set_value(True).run()
 ok("ver técnica y metas", any("Técnica:" in c.value for c in at.code))
 boton(at, label="Rehacer plan").click().run()

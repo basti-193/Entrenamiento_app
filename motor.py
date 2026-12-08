@@ -191,11 +191,20 @@ def ultimos(hist):
 
 
 # ---------- semana ----------
-def asignar(fechas, hist):
+def asignar(fechas, hist, tipos=None):
+    """Tipo de cada día: el que eliges tú o, en Auto, el que más tiempo llevas sin trabajar.
+    Los días elegidos se respetan y los días en Auto evitan repetirlos."""
+    tipos = tipos or {}
     ult, res = ultimos(hist), {}
+    fijos = {t for t in tipos.values() if t}
+    usados_auto = set()
     for f in sorted(fechas):
-        pri = {t: ((f - ult[t]).days if t in ult else 99) for t in ORDEN}
-        t = max(ORDEN, key=lambda x: (pri[x], -ORDEN.index(x)))
+        pri = {x: ((f - ult[x]).days if x in ult else 99) for x in ORDEN}
+        t = tipos.get(f)
+        if not t:
+            libres = [x for x in ORDEN if x not in fijos and x not in usados_auto] or [x for x in ORDEN if x not in usados_auto] or ORDEN
+            t = max(libres, key=lambda x: (pri[x], -ORDEN.index(x)))
+            usados_auto.add(t)
         res[f] = (t, pri[t])
         ult[t] = f
     return res
@@ -379,10 +388,10 @@ def bloque_dia(ej, f, tipo, nota, equipo, nmax, tope, dom, rng, lugar=None):
     return t
 
 
-def generar_plan(ej, fechas, hist, equipo, nmax, semilla, tope=40, dom=frozenset(), lugares=None):
+def generar_plan(ej, fechas, hist, equipo, nmax, semilla, tope=40, dom=frozenset(), lugares=None, tipos=None):
     rng = random.Random(semilla)
     bloques = []
-    for f, (tipo, dias) in asignar(fechas, hist).items():
+    for f, (tipo, dias) in asignar(fechas, hist, tipos).items():
         nota = f"· hace {dias} días que no lo trabajas" if dias < 99 else "· sin registros recientes de este día"
         bloques.append(bloque_dia(ej, f, tipo, nota, equipo, nmax, tope, dom, rng, (lugares or {}).get(f)))
     return "\n\n".join(bloques)
