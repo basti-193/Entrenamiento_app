@@ -52,6 +52,21 @@ cabeceras = [c.value.split("\n")[0] for c in at.code]
 ok("el día que elegí como Pierna sale de pierna", "PIERNA" in cabeceras[0], cabeceras[0][:40])
 ok("los días en Auto no repiten pierna", all("PIERNA" not in c for c in cabeceras[1:]))
 
+# 1b. no puedo hacer pierna ese día: los otros días se reacomodan solos
+def tipos_semana(at):
+    return [("PIERNA" if "PIERNA" in c.value.split("\n")[0] else "EMPUJE" if "EMPUJE" in c.value.split("\n")[0] else "TRACCIÓN") for c in at.code]
+
+
+antes = tipos_semana(at)
+at.selectbox(key="raz_0").set_value("No puedo hacer este tipo de día").run()
+at.selectbox(key="nt_0").set_value("empuje").run()
+boton(at, key="apl_0").click().run()
+despues = tipos_semana(at)
+ok("cambiar pierna por empuje: el primer día es empuje", not at.exception and despues[0] == "EMPUJE", f"{antes} -> {despues}")
+ok("la semana sigue completa: una pierna, un empuje y una tracción", sorted(despues) == ["EMPUJE", "PIERNA", "TRACCIÓN"])
+ok("el día que era empuje pasó a pierna", despues[antes.index("EMPUJE")] == "PIERNA")
+ok("aparece el aviso del reacomodo", any("sigue completa" in i.value for i in at.info))
+
 # 2. menú de cada día (arriba de la tarjeta)
 at.selectbox(key="raz_1").set_value("Me falta un implemento").run()
 at.multiselect(key="falt_1").set_value(["lastre", "paralelas"]).run()

@@ -10,6 +10,7 @@ from datos import *  # noqa: F401,F403
 from motor import *  # noqa: F401,F403
 
 A_MI_GUSTO = "Cambiar a mi gusto"
+CAMBIAR_TIPO = "No puedo hacer este tipo de día"
 LUGARES = {"Automático": None, "Casa": "casa", "Plaza": "plaza"}
 QUE_ENTRENAR = {"Auto": None, "Tracción": "tiron", "Empuje": "empuje", "Pierna": "pierna"}
 
@@ -134,6 +135,9 @@ def _plan_guardado(ctx):
     cli, hoy, lunes = ctx.cli, ctx.hoy, ctx.lunes
     bloques = ctx.guardado["texto"].split("\n\n")
     estados = estados_dias(bloques, lunes, hoy, ctx.hist)
+    aviso = st.session_state.pop("aviso_cambio", None)
+    if aviso:
+        st.info(aviso)
     ver_tec = st.toggle("Ver técnica y metas", key="ver_tec", help="Muestra la técnica de cada ejercicio y lo que necesitas para subir de nivel")
 
     pend = pendientes(bloques, lunes, hoy, ctx.hist) if lunes <= hoy else []
@@ -186,29 +190,42 @@ def _filtrar_detalle(b, ver):
 
 def _cambiar_dia(ctx, i, b, bloques, f, tipo):
     """Todo lo que se puede hacer con un día, arriba de su tarjeta."""
-    razon = st.selectbox("¿Qué pasó?", RAZONES + [A_MI_GUSTO], key=f"raz_{i}")
-    faltan, tmin, nueva, lug_n, tipo_n, eq_n, quitar, fijo = [], ctx.tope, f, "Automático", tipo, ctx.equipo, [], False
+    razon = st.selectbox("¿Qué pasó?", RAZONES + [CAMBIAR_TIPO, A_MI_GUSTO], key=f"raz_{i}")
+    faltan, tmin, nueva, lug_n, tipo_n, eq_n, quitar, fijo, reacomodar = [], ctx.tope, f, "Automático", tipo, ctx.equipo, [], False, True
     if razon == RAZONES[1]:
         faltan = st.multiselect("Implementos que no tengo hoy", EQUIPO, key=f"falt_{i}")
     elif razon == RAZONES[2]:
         tmin = st.segmented_control("Tiempo disponible (min)", [15, 20, 30, 40], default=20, key=f"tmin_{i}") or 20
     elif razon == RAZONES[3]:
         nueva = st.date_input("Nuevo día", value=max(ctx.hoy, f) + timedelta(days=1), key=f"mov_{i}")
+    elif razon == CAMBIAR_TIPO:
+        tipo_n = st.selectbox("¿Qué haces en su lugar?", [t for t in ORDEN if t != tipo], format_func=NOMBRE_TIPO.get, key=f"nt_{i}")
+        lug_n = st.selectbox("Dónde", list(LUGARES), key=f"ntl_{i}")
+        st.caption("Los otros días se reacomodan solos para que esta semana no se quede sin entrenar nada.")
     elif razon == A_MI_GUSTO:
-        etiquetas = NOMBRE_TIPO
         lug_n = st.selectbox("Lugar", list(LUGARES), key=f"lug_{i}")
-        tipo_n = st.selectbox("Tipo de día", list(etiquetas), index=list(etiquetas).index(tipo), format_func=etiquetas.get, key=f"tip_{i}")
+        tipo_n = st.selectbox("Tipo de día", list(NOMBRE_TIPO), index=list(NOMBRE_TIPO).index(tipo), format_func=NOMBRE_TIPO.get, key=f"tip_{i}")
         eq_n = st.multiselect("Implementos de este día", EQUIPO, default=ctx.equipo, key=f"eq_{i}")
         quitar = st.multiselect("No tengo o no quiero estos ejercicios", nombres_en_bloque(b, ctx.ejercicios), key=f"quit_{i}")
         fijo = st.checkbox("Quitarlos también de los próximos planes", key=f"quitf_{i}") if quitar else False
+        reacomodar = st.checkbox("Reacomodar los otros días si cambio el tipo", value=True, key=f"reac_{i}")
     if not st.button("Aplicar", key=f"apl_{i}", type="primary", use_container_width=True):
         return
     rng = random.Random()
+    aviso = ""
     if razon == RAZONES[3]:
         bloques[i] = mover_bloque(b, nueva)
-    elif razon == A_MI_GUSTO:
+    elif razon in (CAMBIAR_TIPO, A_MI_GUSTO):
+        j = pareja_de_intercambio(bloques, i, tipo_n, ctx.lunes, ctx.hoy, ctx.hist) if tipo_n != tipo and reacomodar else None
         ej_dia = [e for e in ctx.ej_ef if e["nombre"] not in quitar]
         bloques[i] = bloque_dia(ej_dia, f, tipo_n, "· rutina cambiada", eq_n, ctx.nmax, ctx.tope, ctx.dom, rng, LUGARES[lug_n])
+        if tipo_n != tipo and reacomodar:
+            if j is not None:  # el día que tenía ese tipo toma el que dejaste
+                fj, _ = info_bloque(bloques[j], ctx.lunes)
+                bloques[j] = bloque_dia(ctx.ej_ef, fj, tipo, "· reacomodado: tomó el tipo que dejaste libre", ctx.equipo, ctx.nmax, ctx.tope, ctx.dom, rng, None)
+                aviso = f"{DIAS[f.weekday()]} ahora es {NOMBRE_TIPO[tipo_n]} y {DIAS[fj.weekday()].lower()} pasó a ser {NOMBRE_TIPO[tipo]}, así la semana sigue completa."
+            else:
+                aviso = f"Esta semana te queda sin {NOMBRE_TIPO[tipo].lower()}. Puedes sumarlo en el adicional o mover un día."
         if fijo:
             datos = {k: st.session_state[k] for k in AJUSTES_DEF}
             datos["excl_ms"] = sorted(set(datos["excl_ms"]) | set(quitar))
@@ -219,6 +236,8 @@ def _cambiar_dia(ctx, i, b, bloques, f, tipo):
         lugar_act = "casa" if "(en casa)" in b.split("\n", 1)[0] else "plaza"  # conserva el lugar actual del día
         bloques[i] = bloque_dia(ctx.ej_ef, f, tipo, f"· ajustado: {razon.lower()}", eq_d, ctx.nmax, tmin, ctx.dom, rng, "casa" if razon == RAZONES[0] else lugar_act)
     if guardar_bloques(ctx.cli, ctx.lunes, bloques):
+        if aviso:
+            st.session_state["aviso_cambio"] = aviso
         st.rerun()
 
 

@@ -835,5 +835,19 @@ def estados_dias(bloques, lunes, hoy, hist):
     return est
 
 
+def pareja_de_intercambio(bloques, i, tipo_nuevo, lunes, hoy, hist):
+    """Otro día de la semana, todavía sin hacer, que tenía el tipo que ahora tomará el día i.
+    Ese día toma el tipo que dejó el día i, así la semana sigue cubriendo todo."""
+    est = estados_dias(bloques, lunes, hoy, hist)
+    cand = []
+    for j, b in enumerate(bloques):
+        if j == i:
+            continue
+        f, tipo = info_bloque(b, lunes)
+        if tipo == tipo_nuevo and est.get(j) in ("hoy", "próximo"):
+            cand.append((f, j))
+    return min(cand)[1] if cand else None
+
+
 def mover_bloque(b, f):
     return re.sub(r"^[A-ZÁÉÍÓÚ]+ \d{2}/\d{2}", f"{DIAS[f.weekday()].upper()} {f.strftime('%d/%m')}", b, count=1)
